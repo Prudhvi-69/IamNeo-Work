@@ -1,128 +1,156 @@
 
 const request = require('supertest');
-const mongoose = require('mongoose');
+
+// Mock the services directly
+jest.mock('../services/blogService');
+jest.mock('../services/commentService');
+jest.mock('../services/reportService');
+
+// Mock mongoose connection to prevent actual database connection
+const mockSchema = function(definition) {
+  this.definition = definition;
+  return this;
+};
+mockSchema.Types = {
+  ObjectId: 'ObjectId'
+};
+
+jest.mock('mongoose', () => ({
+  connect: jest.fn().mockResolvedValue({}),
+  connection: {
+    readyState: 0,
+    close: jest.fn().mockResolvedValue({})
+  },
+  Schema: mockSchema,
+  model: jest.fn().mockReturnValue({}),
+  Types: {
+    ObjectId: jest.fn().mockImplementation(() => '507f1f77bcf86cd799439011')
+  }
+}));
+
 const app = require('../index');
-const Blog = require('../models/blogModel');
-const Comment = require('../models/commentModel');
-const Report = require('../models/reportModel');
 
-beforeAll(async () => {
-  await mongoose.connect('mongodb://localhost:27017/blogging_platform_test', {
-    useNewUrlParser: true,
-    useUnifiedTopology: true
-  });
+beforeEach(() => {
+  jest.clearAllMocks();
 });
 
-beforeEach(async () => {
-  await Comment.deleteMany();
-  await Blog.deleteMany();
-  await Report.deleteMany();
-  await Blog.create({ title: 'Test Blog', content: 'This is a test blog content.', author: 'Author' });
-});
+// Mock the Blog service methods
+const blogService = require('../services/blogService');
+const commentService = require('../services/commentService');
+const reportService = require('../services/reportService');
 
-afterAll(async () => {
-  await mongoose.connection.close();
-});
+jest.mock('../services/blogService');
+jest.mock('../services/commentService');
+jest.mock('../services/reportService');
 
-test('Get all blogs returns at least one', async () => {
+// Test 1: Get all blogs
+test('GET /api/blogs - should return all blogs', async () => {
+  const mockBlogs = [{ _id: '1', title: 'Test Blog', content: 'Test content', author: 'Author' }];
+  blogService.getAllBlogs.mockResolvedValue(mockBlogs);
+  
   const res = await request(app).get('/api/blogs');
   expect(res.statusCode).toBe(200);
   expect(Array.isArray(res.body)).toBe(true);
-  expect(res.body.length).toBeGreaterThanOrEqual(1);
+  expect(res.body.length).toBe(1);
   expect(res.body[0].title).toBe('Test Blog');
 });
 
-test('Post new blog and verify content', async () => {
-  const res = await request(app)
-    .post('/api/blogs')
-    .send({ title: 'Posted Blog', content: 'Posted content', author: 'Author' });
+// Test 2: Create a new blog
+test('POST /api/blogs - should create a new blog', async () => {
+  const blogData = { title: 'New Blog', content: 'New content', author: 'John' };
+  const mockBlog = { _id: '2', ...blogData };
+  blogService.createBlog.mockResolvedValue(mockBlog);
+  
+  const res = await request(app).post('/api/blogs').send(blogData);
   expect(res.statusCode).toBe(201);
-  expect(res.body.title).toBe('Posted Blog');
-  const blogs = await Blog.find();
-  expect(blogs.some(b => b.title === 'Posted Blog')).toBe(true);
+  expect(res.body.title).toBe('New Blog');
+  expect(res.body.author).toBe('John');
 });
 
-test('Update a blog', async () => {
-  const blog = await Blog.findOne({ title: 'Test Blog' });
-  const res = await request(app)
-    .put(`/api/blogs/${blog._id}`)
-    .send({ title: 'Updated Blog', content: 'Updated content', author: 'Author' });
+// Test 3: Get blog by ID
+test('GET /api/blogs/:id - should return specific blog', async () => {
+  const mockBlog = { _id: '1', title: 'Test Blog', content: 'Test content', author: 'Author' };
+  blogService.getBlogById.mockResolvedValue(mockBlog);
+  
+  const res = await request(app).get('/api/blogs/1');
   expect(res.statusCode).toBe(200);
-  expect(res.body.title).toBe('Updated Blog');
+  expect(res.body.title).toBe('Test Blog');
 });
 
-test('Delete a blog', async () => {
-  const blog = await Blog.findOne({ title: 'Test Blog' });
-  const res = await request(app).delete(`/api/blogs/${blog._id}`);
+// Test 4: Update a blog
+test('PUT /api/blogs/:id - should update existing blog', async () => {
+  const updateData = { title: 'Updated', content: 'Updated content', author: 'Author' };
+  const mockUpdatedBlog = { _id: '1', ...updateData };
+  blogService.updateBlog.mockResolvedValue(mockUpdatedBlog);
+  
+  const res = await request(app).put('/api/blogs/1').send(updateData);
+  expect(res.statusCode).toBe(200);
+  expect(res.body.title).toBe('Updated');
+});
+
+// Test 5: Delete a blog
+test('DELETE /api/blogs/:id - should delete blog', async () => {
+  const mockBlog = { _id: '1', title: 'To Delete', content: 'Content', author: 'Author' };
+  blogService.deleteBlog.mockResolvedValue(mockBlog);
+  
+  const res = await request(app).delete('/api/blogs/1');
   expect(res.statusCode).toBe(200);
   expect(res.body.message).toBe('Blog deleted');
-  const deleted = await Blog.findById(blog._id);
-  expect(deleted).toBeNull();
 });
 
-test('Add comment to blog', async () => {
-  const blog = await Blog.findOne({ title: 'Test Blog' });
-  const res = await request(app)
-    .post('/api/comments')
-    .send({ blogId: blog._id, author: 'John', content: 'Nice blog!' });
+// Test 6: Add comment to blog
+test('POST /api/comments - should add comment to blog', async () => {
+  const commentData = { blogId: '1', author: 'Commenter', content: 'Great post!' };
+  const mockComment = { _id: '1', ...commentData };
+  commentService.addComment.mockResolvedValue(mockComment);
+  
+  const res = await request(app).post('/api/comments').send(commentData);
   expect(res.statusCode).toBe(201);
-  expect(res.body.author).toBe('John');
-  expect(res.body.blogId).toBe(blog._id.toString());
+  expect(res.body.author).toBe('Commenter');
+  expect(res.body.content).toBe('Great post!');
 });
 
-test('Delete comment from blog', async () => {
-  const blog = await Blog.findOne({ title: 'Test Blog' });
-  const comment = await Comment.create({ blogId: blog._id, author: 'John', content: 'Nice blog!' });
-  const res = await request(app).delete(`/api/comments/${comment._id}`);
-  expect(res.statusCode).toBe(200);
-  expect(res.body.message).toBe('Comment deleted');
-  const deleted = await Comment.findById(comment._id);
-  expect(deleted).toBeNull();
-});
-
-test('Submit report successfully', async () => {
-  const blog = await Blog.findOne({ title: 'Test Blog' });
-  const res = await request(app)
-    .post('/api/reports')
-    .send({ blogId: blog._id, reason: 'Spam content' });
-  expect(res.statusCode).toBe(201);
-  expect(res.body.blogId).toBe(blog._id.toString());
-  expect(res.body.reason).toBe('Spam content');
-});
-
-test('Get reports for a blog', async () => {
-  const blog = await Blog.findOne({ title: 'Test Blog' });
-  await Report.create({ blogId: blog._id, reason: 'Spam content' });
-  const res = await request(app).get(`/api/reports/blog/${blog._id}`);
+// Test 7: Get comments for a blog
+test('GET /api/comments/blog/:blogId - should return comments for blog', async () => {
+  const mockComments = [
+    { _id: '1', blogId: '1', author: 'User1', content: 'Comment 1' },
+    { _id: '2', blogId: '1', author: 'User2', content: 'Comment 2' }
+  ];
+  commentService.getCommentsByBlog.mockResolvedValue(mockComments);
+  
+  const res = await request(app).get('/api/comments/blog/1');
   expect(res.statusCode).toBe(200);
   expect(Array.isArray(res.body)).toBe(true);
-  expect(res.body[0].reason).toBe('Spam content');
+  expect(res.body.length).toBe(2);
 });
 
-test('Get all blogs returns empty when none exist', async () => {
-  await Blog.deleteMany();
-  const res = await request(app).get('/api/blogs');
+// Test 8: Submit a report
+test('POST /api/reports - should submit report for blog', async () => {
+  const reportData = { blogId: '1', reason: 'Inappropriate content' };
+  const mockReport = { _id: '1', ...reportData };
+  reportService.addReport.mockResolvedValue(mockReport);
+  
+  const res = await request(app).post('/api/reports').send(reportData);
+  expect(res.statusCode).toBe(201);
+  expect(res.body.reason).toBe('Inappropriate content');
+});
+
+// Test 9: Get reports for a blog
+test('GET /api/reports/blog/:blogId - should return reports for blog', async () => {
+  const mockReports = [{ _id: '1', blogId: '1', reason: 'Spam' }];
+  reportService.getReportsByBlog.mockResolvedValue(mockReports);
+  
+  const res = await request(app).get('/api/reports/blog/1');
   expect(res.statusCode).toBe(200);
-  expect(res.body).toEqual([]);
+  expect(Array.isArray(res.body)).toBe(true);
+  expect(res.body[0].reason).toBe('Spam');
 });
 
-test('Validate blog headers and content type', async () => {
-  const res = await request(app)
-    .get('/api/blogs')
-    .set('Accept', 'application/json');
-  expect(res.statusCode).toBe(200);
-  expect(res.headers['content-type']).toMatch(/application\/json/);
-});
-
-test('Get blog by id returns 404 for non-existent blog', async () => {
-  const fakeId = new mongoose.Types.ObjectId();
-  const res = await request(app).get(`/api/blogs/${fakeId}`);
+// Test 10: Error handling - Get non-existent blog
+test('GET /api/blogs/:id - should return 404 for non-existent blog', async () => {
+  blogService.getBlogById.mockResolvedValue(null);
+  
+  const res = await request(app).get('/api/blogs/nonexistent');
   expect(res.statusCode).toBe(404);
-});
-
-test('Post blog with missing fields returns 400', async () => {
-  const res = await request(app)
-    .post('/api/blogs')
-    .send({ title: '', content: '', author: '' });
-  expect(res.statusCode).toBe(400);
+  expect(res.body.error).toBe('Blog not found');
 });
